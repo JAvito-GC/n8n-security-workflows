@@ -1,0 +1,367 @@
+{
+  "name": "Threat Intel Enrichment",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "enrich-ioc",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000001",
+      "name": "Webhook - Receive IOC",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "enrich-ioc-webhook"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-ioc-value",
+              "name": "ioc_value",
+              "value": "={{ $json.body.ioc }}",
+              "type": "string"
+            },
+            {
+              "id": "set-ioc-type",
+              "name": "ioc_type",
+              "value": "={{ $json.body.type || 'ip' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-request-id",
+              "name": "request_id",
+              "value": "={{ $json.body.request_id || $now.toMillis() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000002",
+      "name": "Set - Extract IOC",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://www.virustotal.com/api/v3/{{ $json.ioc_type === 'ip' ? 'ip_addresses' : $json.ioc_type === 'domain' ? 'domains' : 'files' }}/{{ $json.ioc_value }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000003",
+      "name": "HTTP - VirusTotal Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 160],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "VT_CREDENTIAL_ID",
+          "name": "VirusTotal API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.abuseipdb.com/api/v2/check?ipAddress={{ $('Set - Extract IOC').item.json.ioc_value }}&maxAgeInDays=90&verbose=true",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000004",
+      "name": "HTTP - AbuseIPDB Lookup",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 440],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ABUSEIPDB_CREDENTIAL_ID",
+          "name": "AbuseIPDB API Key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "mode": "combine",
+        "combineBy": "combineAll",
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000005",
+      "name": "Merge - Combine Results",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [910, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-ioc",
+              "name": "ioc",
+              "value": "={{ $('Set - Extract IOC').item.json.ioc_value }}",
+              "type": "string"
+            },
+            {
+              "id": "set-type",
+              "name": "ioc_type",
+              "value": "={{ $('Set - Extract IOC').item.json.ioc_type }}",
+              "type": "string"
+            },
+            {
+              "id": "set-vt-malicious",
+              "name": "virustotal_malicious",
+              "value": "={{ $json.data?.attributes?.last_analysis_stats?.malicious || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "set-vt-suspicious",
+              "name": "virustotal_suspicious",
+              "value": "={{ $json.data?.attributes?.last_analysis_stats?.suspicious || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "set-vt-reputation",
+              "name": "virustotal_reputation",
+              "value": "={{ $json.data?.attributes?.reputation || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-abuse-score",
+              "name": "abuseipdb_confidence_score",
+              "value": "={{ $json.data?.abuseConfidenceScore || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "set-abuse-reports",
+              "name": "abuseipdb_total_reports",
+              "value": "={{ $json.data?.totalReports || 0 }}",
+              "type": "number"
+            },
+            {
+              "id": "set-abuse-country",
+              "name": "abuseipdb_country",
+              "value": "={{ $json.data?.countryCode || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-abuse-isp",
+              "name": "abuseipdb_isp",
+              "value": "={{ $json.data?.isp || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-risk-level",
+              "name": "risk_level",
+              "value": "={{ ($json.data?.attributes?.last_analysis_stats?.malicious || 0) > 5 || ($json.data?.abuseConfidenceScore || 0) > 50 ? 'HIGH' : ($json.data?.attributes?.last_analysis_stats?.malicious || 0) > 0 || ($json.data?.abuseConfidenceScore || 0) > 10 ? 'MEDIUM' : 'LOW' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-enriched-at",
+              "name": "enriched_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000006",
+      "name": "Set - Format Enrichment",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1130, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-high-risk",
+              "leftValue": "={{ $json.risk_level }}",
+              "rightValue": "HIGH",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000007",
+      "name": "IF - High Risk",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1350, 300]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_THREAT_INTEL_CHANNEL || '#threat-intel' }}",
+        "text": "=*Threat Intel Alert - HIGH RISK IOC*\n\n*IOC:* `{{ $json.ioc }}` ({{ $json.ioc_type }})\n*Risk Level:* {{ $json.risk_level }}\n\n*VirusTotal:* {{ $json.virustotal_malicious }} malicious detections, {{ $json.virustotal_suspicious }} suspicious\n*AbuseIPDB:* Score {{ $json.abuseipdb_confidence_score }}%, {{ $json.abuseipdb_total_reports }} reports\n*Country:* {{ $json.abuseipdb_country }} | *ISP:* {{ $json.abuseipdb_isp }}\n\n_Enriched at {{ $json.enriched_at }}_",
+        "otherOptions": {}
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000008",
+      "name": "Slack - Post High Risk IOC",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1570, 180],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Security Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "b2c3d4e5-2222-4000-8000-000000000009",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1790, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Receive IOC": {
+      "main": [
+        [
+          {
+            "node": "Set - Extract IOC",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Extract IOC": {
+      "main": [
+        [
+          {
+            "node": "HTTP - VirusTotal Lookup",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP - AbuseIPDB Lookup",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - VirusTotal Lookup": {
+      "main": [
+        [
+          {
+            "node": "Merge - Combine Results",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - AbuseIPDB Lookup": {
+      "main": [
+        [
+          {
+            "node": "Merge - Combine Results",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Merge - Combine Results": {
+      "main": [
+        [
+          {
+            "node": "Set - Format Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Format Enrichment": {
+      "main": [
+        [
+          {
+            "node": "IF - High Risk",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - High Risk": {
+      "main": [
+        [
+          {
+            "node": "Slack - Post High Risk IOC",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - Post High Risk IOC": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "security",
+      "id": "tag-security"
+    },
+    {
+      "name": "threat-intel",
+      "id": "tag-threat-intel"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-23T00:00:00.000Z",
+  "versionId": "1"
+}

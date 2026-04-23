@@ -1,0 +1,375 @@
+{
+  "name": "AI-Powered Alert Triage",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "alert-triage",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000001",
+      "name": "Webhook - Receive Alert",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "alert-triage-webhook"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-alert-id",
+              "name": "alert_id",
+              "value": "={{ $json.body.alert_id }}",
+              "type": "string"
+            },
+            {
+              "id": "set-alert-title",
+              "name": "alert_title",
+              "value": "={{ $json.body.title }}",
+              "type": "string"
+            },
+            {
+              "id": "set-alert-severity",
+              "name": "alert_severity",
+              "value": "={{ $json.body.severity }}",
+              "type": "string"
+            },
+            {
+              "id": "set-alert-source",
+              "name": "alert_source",
+              "value": "={{ $json.body.source }}",
+              "type": "string"
+            },
+            {
+              "id": "set-alert-description",
+              "name": "alert_description",
+              "value": "={{ $json.body.description }}",
+              "type": "string"
+            },
+            {
+              "id": "set-alert-raw",
+              "name": "alert_raw",
+              "value": "={{ JSON.stringify($json.body) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000002",
+      "name": "Set - Extract Alert Fields",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.IDENTITY_PROVIDER_URL }}/api/v1/users/{{ $json.body.user_id || $json.body.source_user }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000003",
+      "name": "HTTP - Identity Enrichment",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [690, 160],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IDENTITY_CREDENTIAL_ID",
+          "name": "Identity Provider API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "model": "claude-sonnet-4-20250514",
+        "messages": {
+          "values": [
+            {
+              "role": "system",
+              "content": "You are a senior SOC analyst performing alert triage. Classify the following security alert into exactly one category:\n\n- FALSE_POSITIVE: Known benign pattern, test activity, or expected behavior.\n- TRUE_POSITIVE: Confirmed malicious or suspicious activity requiring investigation.\n- NEEDS_INVESTIGATION: Ambiguous alert that requires a human analyst to review.\n\nRespond with a JSON object containing:\n- classification: one of FALSE_POSITIVE, TRUE_POSITIVE, NEEDS_INVESTIGATION\n- confidence: a number between 0 and 100\n- reasoning: a brief explanation (max 2 sentences)\n- recommended_action: what should happen next\n\nConsider the alert details, user context, historical patterns, and severity."
+            },
+            {
+              "role": "user",
+              "content": "=Alert ID: {{ $('Set - Extract Alert Fields').item.json.alert_id }}\nTitle: {{ $('Set - Extract Alert Fields').item.json.alert_title }}\nSeverity: {{ $('Set - Extract Alert Fields').item.json.alert_severity }}\nSource: {{ $('Set - Extract Alert Fields').item.json.alert_source }}\nDescription: {{ $('Set - Extract Alert Fields').item.json.alert_description }}\n\nUser Context from Identity Provider:\n{{ JSON.stringify($('HTTP - Identity Enrichment').item.json) }}\n\nFull Alert Payload:\n{{ $('Set - Extract Alert Fields').item.json.alert_raw }}"
+            }
+          ]
+        },
+        "options": {
+          "maxTokens": 500,
+          "temperature": 0.1
+        }
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000004",
+      "name": "Claude - Classify Alert",
+      "type": "@n8n/n8n-nodes-langchain.lmChatAnthropic",
+      "typeVersion": 1.2,
+      "position": [910, 300],
+      "credentials": {
+        "anthropicApi": {
+          "id": "ANTHROPIC_CREDENTIAL_ID",
+          "name": "Anthropic API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "parse-classification",
+              "name": "classification",
+              "value": "={{ JSON.parse($json.message.content[0].text).classification }}",
+              "type": "string"
+            },
+            {
+              "id": "parse-confidence",
+              "name": "confidence",
+              "value": "={{ JSON.parse($json.message.content[0].text).confidence }}",
+              "type": "number"
+            },
+            {
+              "id": "parse-reasoning",
+              "name": "reasoning",
+              "value": "={{ JSON.parse($json.message.content[0].text).reasoning }}",
+              "type": "string"
+            },
+            {
+              "id": "parse-action",
+              "name": "recommended_action",
+              "value": "={{ JSON.parse($json.message.content[0].text).recommended_action }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000005",
+      "name": "Set - Parse Classification",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [1130, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-fp",
+              "leftValue": "={{ $json.classification }}",
+              "rightValue": "FALSE_POSITIVE",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000006",
+      "name": "IF - Is False Positive",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1350, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.TICKETING_URL }}/api/v1/tickets/{{ $('Set - Extract Alert Fields').item.json.alert_id }}/close",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "status",
+              "value": "closed"
+            },
+            {
+              "name": "resolution",
+              "value": "auto_closed_false_positive"
+            },
+            {
+              "name": "notes",
+              "value": "=Auto-closed by AI triage. Classification: {{ $json.classification }} (confidence: {{ $json.confidence }}%). Reasoning: {{ $json.reasoning }}"
+            }
+          ]
+        },
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000007",
+      "name": "HTTP - Auto-Close Ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1570, 180],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TICKETING_CREDENTIAL_ID",
+          "name": "Ticketing System API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_SECURITY_CHANNEL || '#security-alerts' }}",
+        "text": "=:rotating_light: *Alert Escalation*\n\n*Alert ID:* {{ $('Set - Extract Alert Fields').item.json.alert_id }}\n*Title:* {{ $('Set - Extract Alert Fields').item.json.alert_title }}\n*Severity:* {{ $('Set - Extract Alert Fields').item.json.alert_severity }}\n*Source:* {{ $('Set - Extract Alert Fields').item.json.alert_source }}\n\n*AI Classification:* {{ $json.classification }} ({{ $json.confidence }}% confidence)\n*Reasoning:* {{ $json.reasoning }}\n*Recommended Action:* {{ $json.recommended_action }}",
+        "otherOptions": {}
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000008",
+      "name": "Slack - Escalate Alert",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1570, 420],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Security Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={\n  \"alert_id\": \"{{ $('Set - Extract Alert Fields').item.json.alert_id }}\",\n  \"classification\": \"{{ $json.classification }}\",\n  \"confidence\": {{ $json.confidence }},\n  \"action_taken\": \"{{ $json.classification === 'FALSE_POSITIVE' ? 'auto_closed' : 'escalated' }}\"\n}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "a1b2c3d4-1111-4000-8000-000000000009",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [1790, 300]
+    }
+  ],
+  "connections": {
+    "Webhook - Receive Alert": {
+      "main": [
+        [
+          {
+            "node": "Set - Extract Alert Fields",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Extract Alert Fields": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Identity Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Identity Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Claude - Classify Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claude - Classify Alert": {
+      "main": [
+        [
+          {
+            "node": "Set - Parse Classification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Parse Classification": {
+      "main": [
+        [
+          {
+            "node": "IF - Is False Positive",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - Is False Positive": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Auto-Close Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Slack - Escalate Alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Auto-Close Ticket": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slack - Escalate Alert": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "security",
+      "id": "tag-security"
+    },
+    {
+      "name": "ai-triage",
+      "id": "tag-ai-triage"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-23T00:00:00.000Z",
+  "versionId": "1"
+}

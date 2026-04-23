@@ -1,0 +1,425 @@
+{
+  "name": "New User Audit",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-user-audit",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000001",
+      "name": "Webhook - New User Event",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [250, 300],
+      "webhookId": "new-user-audit-webhook"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "set-user-id",
+              "name": "user_id",
+              "value": "={{ $json.body.user_id }}",
+              "type": "string"
+            },
+            {
+              "id": "set-username",
+              "name": "username",
+              "value": "={{ $json.body.username }}",
+              "type": "string"
+            },
+            {
+              "id": "set-email",
+              "name": "email",
+              "value": "={{ $json.body.email }}",
+              "type": "string"
+            },
+            {
+              "id": "set-created-at",
+              "name": "created_at",
+              "value": "={{ $json.body.created_at || $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "set-department",
+              "name": "department",
+              "value": "={{ $json.body.department || 'unknown' }}",
+              "type": "string"
+            },
+            {
+              "id": "set-manager",
+              "name": "manager",
+              "value": "={{ $json.body.manager || 'unknown' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000002",
+      "name": "Set - Extract User Info",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [470, 300]
+    },
+    {
+      "parameters": {
+        "amount": 24,
+        "unit": "hours"
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000003",
+      "name": "Wait - 24 Hours",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [690, 300]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.IDENTITY_PROVIDER_URL }}/api/v1/users/{{ $('Set - Extract User Info').item.json.user_id }}/factors",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000004",
+      "name": "HTTP - Check MFA Status",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [910, 200],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IDENTITY_CREDENTIAL_ID",
+          "name": "Identity Provider API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.IDENTITY_PROVIDER_URL }}/api/v1/users/{{ $('Set - Extract User Info').item.json.user_id }}/groups",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000005",
+      "name": "HTTP - Check Group Membership",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [910, 420],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "IDENTITY_CREDENTIAL_ID",
+          "name": "Identity Provider API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const userInfo = $('Set - Extract User Info').first().json;\nconst mfaResponse = $('HTTP - Check MFA Status').first().json;\nconst groupsResponse = $('HTTP - Check Group Membership').first().json;\n\n// Check MFA enrollment\nconst factors = mfaResponse.factors || mfaResponse || [];\nconst activeMfa = Array.isArray(factors) \n  ? factors.filter(f => f.status === 'ACTIVE')\n  : [];\nconst mfaEnrolled = activeMfa.length > 0;\n\n// Check privileged group membership\nconst privilegedGroupPatterns = [\n  'admin', 'administrator', 'root', 'superuser',\n  'domain-admins', 'cloud-admins', 'security-admins',\n  'aws-admin', 'gcp-admin', 'azure-admin',\n  'privileged', 'elevated', 'breakglass'\n];\n\nconst groups = groupsResponse.groups || groupsResponse || [];\nconst userGroups = Array.isArray(groups) \n  ? groups.map(g => g.name || g.displayName || g)\n  : [];\n\nconst privilegedGroups = userGroups.filter(groupName => {\n  const lower = String(groupName).toLowerCase();\n  return privilegedGroupPatterns.some(pattern => lower.includes(pattern));\n});\n\nconst hasPrivilegedAccess = privilegedGroups.length > 0;\n\nconst findings = {\n  user_id: userInfo.user_id,\n  username: userInfo.username,\n  email: userInfo.email,\n  department: userInfo.department,\n  manager: userInfo.manager,\n  created_at: userInfo.created_at,\n  checked_at: new Date().toISOString(),\n  mfa_enrolled: mfaEnrolled,\n  mfa_factor_count: activeMfa.length,\n  all_groups: userGroups,\n  privileged_groups: privilegedGroups,\n  has_privileged_access: hasPrivilegedAccess,\n  requires_alert: !mfaEnrolled || hasPrivilegedAccess\n};\n\nreturn [{ json: findings }];"
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000006",
+      "name": "Code - Analyze Findings",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1130, 300]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-alert-needed",
+              "leftValue": "={{ $json.has_privileged_access }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000007",
+      "name": "IF - Privileged Group",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1350, 420]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-no-mfa",
+              "leftValue": "={{ $json.mfa_enrolled }}",
+              "rightValue": false,
+              "operator": {
+                "type": "boolean",
+                "operation": "false"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000008",
+      "name": "IF - No MFA",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1350, 180]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_SECURITY_CHANNEL || '#security-alerts' }}",
+        "text": "=*New User MFA Compliance Alert*\n\n*User:* {{ $json.username }} ({{ $json.email }})\n*Department:* {{ $json.department }}\n*Manager:* {{ $json.manager }}\n*Created:* {{ $json.created_at }}\n\n*Issue:* MFA NOT enrolled after 24 hours\n*MFA Factors:* {{ $json.mfa_factor_count }}\n\n_Action required: Contact user or manager to complete MFA enrollment._",
+        "otherOptions": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000009",
+      "name": "Slack - Alert No MFA",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [1570, 100],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Security Bot"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.TICKETING_URL }}/api/v1/tickets?query=user_provisioning+{{ $json.username }}&status=approved",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000010",
+      "name": "HTTP - Check Approval Ticket",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1570, 360],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "TICKETING_CREDENTIAL_ID",
+          "name": "Ticketing System API"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict"
+          },
+          "conditions": [
+            {
+              "id": "condition-no-ticket",
+              "leftValue": "={{ ($json.tickets || $json.results || []).length }}",
+              "rightValue": 0,
+              "operator": {
+                "type": "number",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000011",
+      "name": "IF - No Approval Ticket",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [1790, 420]
+    },
+    {
+      "parameters": {
+        "channel": "={{ $env.SLACK_SECURITY_CHANNEL || '#security-alerts' }}",
+        "text": "=*CRITICAL: Unauthorized Privileged Access*\n\n*User:* {{ $('Code - Analyze Findings').item.json.username }} ({{ $('Code - Analyze Findings').item.json.email }})\n*Department:* {{ $('Code - Analyze Findings').item.json.department }}\n*Manager:* {{ $('Code - Analyze Findings').item.json.manager }}\n\n*Privileged Groups:* {{ $('Code - Analyze Findings').item.json.privileged_groups.join(', ') }}\n*Approval Ticket:* NONE FOUND\n\n*Risk:* User was added to privileged groups without an associated approval ticket.\n\n_Immediate investigation required. Verify with IAM team and manager._",
+        "otherOptions": {}
+      },
+      "id": "e5f6a7b8-5555-4000-8000-000000000012",
+      "name": "Slack - Alert Unauthorized Privilege",
+      "type": "n8n-nodes-base.slack",
+      "typeVersion": 2.2,
+      "position": [2010, 360],
+      "credentials": {
+        "slackApi": {
+          "id": "SLACK_CREDENTIAL_ID",
+          "name": "Slack Security Bot"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook - New User Event": {
+      "main": [
+        [
+          {
+            "node": "Set - Extract User Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Set - Extract User Info": {
+      "main": [
+        [
+          {
+            "node": "Wait - 24 Hours",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait - 24 Hours": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Check MFA Status",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "HTTP - Check Group Membership",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Check MFA Status": {
+      "main": [
+        [
+          {
+            "node": "Code - Analyze Findings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP - Check Group Membership": {
+      "main": [
+        [
+          {
+            "node": "Code - Analyze Findings",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code - Analyze Findings": {
+      "main": [
+        [
+          {
+            "node": "IF - No MFA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "IF - Privileged Group",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - No MFA": {
+      "main": [
+        [
+          {
+            "node": "Slack - Alert No MFA",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "IF - Privileged Group": {
+      "main": [
+        [
+          {
+            "node": "HTTP - Check Approval Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "HTTP - Check Approval Ticket": {
+      "main": [
+        [
+          {
+            "node": "IF - No Approval Ticket",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "IF - No Approval Ticket": {
+      "main": [
+        [
+          {
+            "node": "Slack - Alert Unauthorized Privilege",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "tags": [
+    {
+      "name": "security",
+      "id": "tag-security"
+    },
+    {
+      "name": "identity",
+      "id": "tag-identity"
+    },
+    {
+      "name": "compliance",
+      "id": "tag-compliance"
+    }
+  ],
+  "triggerCount": 1,
+  "updatedAt": "2026-04-23T00:00:00.000Z",
+  "versionId": "1"
+}
